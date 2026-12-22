@@ -6,7 +6,8 @@
 <meta name="theme-color" content="#090b18">
 <title>Garama × Madundung Dice</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 20%,#25305b,#10172e 48%,#070914);color:#fff;font-family:system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 20%,#25305b,#10172e 48%,#070914);color:#fff;font-family:system-ui,sans-serif}
 .wall{position:fixed;inset:-8%;z-index:-1;display:grid;grid-template-columns:repeat(6,1fr);grid-auto-rows:120px;gap:14px;align-items:center;justify-items:center;opacity:.2;pointer-events:none;transform:rotate(-7deg);font-size:clamp(28px,5vw,54px)}
 .shell{width:min(900px,100%);margin:auto;padding:25px 16px 35px}.top{text-align:center}.tag{font-size:11px;letter-spacing:3px;color:#aabaff;font-weight:800}.top h1{font-size:clamp(25px,5vw,40px);margin:8px 0 3px;text-shadow:0 0 22px #7488ff}.top p{margin:0;color:#bdc8ed;font-size:13px}
 .session{display:flex;justify-content:space-between;align-items:center;gap:10px;max-width:520px;margin:20px auto 14px;padding:11px 15px;background:#10172de8;border:1px solid #35436e;border-radius:12px;color:#aebbe6;font-size:12px}.session strong{color:white;letter-spacing:2px}.copy,.secondary{background:#192443;border:1px solid #4a5d91;color:#dbe4ff;padding:7px 12px;border-radius:8px;cursor:pointer;font-size:11px}
@@ -44,7 +45,7 @@
 (()=>{
 const colors=[['Red','#e83e50'],['Orange','#ff982e'],['Yellow','#f5d83d'],['Green','#37c879'],['Blue','#3989f5'],['Purple','#9a63e8']];
 const dice=[...document.querySelectorAll('.die')],roll=document.querySelector('#roll'),status=document.querySelector('#status'),count=document.querySelector('#count'),last=document.querySelector('#last'),history=document.querySelector('#history'),code=document.querySelector('#code');
-let total=0,entries=[],busy=false,blurred=false,excludedColor=null,micEnabled=false;
+let total=0,entries=[],busy=false,blurred=false,excludedColor=null;
 const newCode=()=>'GM-'+Math.floor(1000+Math.random()*9000);code.textContent=newCode();
 document.querySelector('#palette').innerHTML=colors.map(([n,c])=>`<span class="swatch"><i style="--c:${c}"></i>${n}</span>`).join('');
 function paint(d,c){d.style.setProperty('--face',c[1])}
@@ -65,18 +66,75 @@ roll.addEventListener('click',()=>{
 document.querySelector('#blurToggle').addEventListener('click',()=>{blurred=!blurred;dice.forEach(d=>d.classList.toggle('blurred',blurred));const b=document.querySelector('#blurToggle');b.textContent='BLUR DICE: '+(blurred?'ON':'OFF');b.setAttribute('aria-pressed',String(blurred));});
 document.querySelector('#reset').addEventListener('click',()=>{if(busy)return;total=0;entries=[];excludedColor=null;count.textContent='0';last.textContent='—';history.textContent='No rolls yet.';status.textContent='Session reset — ready to roll!';code.textContent=newCode();dice.forEach((d,i)=>paint(d,colors[i]));});
 document.querySelector('#copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(code.textContent);status.textContent='Session code copied!'}catch(e){status.textContent='Session code: '+code.textContent}});
-const micButton=document.querySelector('#micButton'),SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-if(!SpeechRecognition){micButton.disabled=true;micButton.textContent='🎙️ MIC NOT SUPPORTED';micButton.title='Try Chrome or Edge on your HTTPS website.';}
-else{
- const recognition=new SpeechRecognition();recognition.lang='en-US';recognition.continuous=true;recognition.interimResults=false;
- micButton.addEventListener('click',()=>{
-  if(!micEnabled){micEnabled=true;try{recognition.start();micButton.textContent='🎙️ MIC: ON · TURN OFF';}catch(e){micEnabled=false;micButton.textContent='🎙️ TURN ON ALWAYS-ON MIC';}}
-  else{micEnabled=false;try{recognition.stop()}catch(e){}micButton.textContent='🎙️ TURN ON ALWAYS-ON MIC';}
+
+/* Microphone: explicitly request permission before starting speech recognition. */
+const micButton=document.querySelector('#micButton');
+const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+let micEnabled=false,recognition=null,restartTimer=null,micStream=null;
+function micOff(message){
+ micEnabled=false;
+ if(restartTimer)clearTimeout(restartTimer);
+ restartTimer=null;
+ if(recognition){recognition.onend=null;try{recognition.stop()}catch(e){}}
+ if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null}
+ micButton.textContent='🎙️ TURN ON ALWAYS-ON MIC';
+ if(message)status.textContent=message;
+}
+if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+ micButton.disabled=true;
+ micButton.textContent='🎙️ MIC NEEDS HTTPS';
+ micButton.title='Open the secure GitHub Pages address (https://).';
+}else if(!SpeechRecognition){
+ micButton.disabled=true;
+ micButton.textContent='🎙️ SPEECH NOT SUPPORTED';
+ micButton.title='This browser does not provide speech recognition. Try Chrome or Edge.';
+}else{
+ recognition=new SpeechRecognition();
+ recognition.lang='en-US';
+ recognition.continuous=true;
+ recognition.interimResults=false;
+ recognition.onstart=()=>{micButton.textContent='🎙️ MIC: ON · TURN OFF';status.textContent='Listening for a color.'};
+ recognition.onresult=(event)=>{
+  for(let i=event.resultIndex;i<event.results.length;i++){
+   if(!event.results[i].isFinal)continue;
+   const spoken=event.results[i][0].transcript.toLowerCase();
+   const match=colors.find(([name])=>new RegExp('\\b'+name.toLowerCase()+'\\b').test(spoken));
+   if(match){excludedColor=match[0];status.textContent='Voice color received.';}
+  }
+ };
+ recognition.onerror=(event)=>{
+  if(event.error==='not-allowed'||event.error==='service-not-allowed'){micOff('Microphone permission was blocked. Allow it in Opera GX site settings.');}
+  else if(event.error==='audio-capture'){micOff('No microphone input was found. Check your selected microphone.');}
+  else if(event.error==='network'){micOff('Opera GX speech service is unavailable. Try Chrome or Edge for voice control.');}
+  else if(event.error==='language-not-supported'){micOff('Speech recognition language is not supported in this browser.');}
+  else if(event.error==='aborted'&&!micEnabled){micButton.textContent='🎙️ TURN ON ALWAYS-ON MIC';}
+ };
+ recognition.onend=()=>{
+  if(micEnabled){
+   restartTimer=setTimeout(()=>{if(micEnabled){try{recognition.start()}catch(e){micOff('Could not restart speech recognition. Try turning the mic on again.')}}},700);
+  }else{
+   micButton.textContent='🎙️ TURN ON ALWAYS-ON MIC';
+  }
+ };
+ micButton.addEventListener('click',async()=>{
+  if(micEnabled){micOff('Microphone turned off.');return;}
+  micButton.disabled=true;
+  micButton.textContent='🎙️ REQUESTING MIC…';
+  try{
+   micStream=await navigator.mediaDevices.getUserMedia({audio:true});
+   micStream.getTracks().forEach(t=>t.stop());micStream=null;
+   micEnabled=true;
+   recognition.start();
+  }catch(error){
+   micEnabled=false;
+   micButton.textContent='🎙️ TURN ON ALWAYS-ON MIC';
+   if(error&&error.name==='NotAllowedError')status.textContent='Microphone permission denied. Allow microphone access for this site in Opera GX.';
+   else if(error&&error.name==='NotFoundError')status.textContent='No microphone found. Connect or select a microphone.';
+   else status.textContent='Could not start microphone. Check Opera GX microphone permissions.';
+  }finally{micButton.disabled=false;}
  });
- recognition.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){if(!e.results[i].isFinal)continue;const spoken=e.results[i][0].transcript.toLowerCase();const match=colors.find(([name])=>new RegExp('\\b'+name.toLowerCase()+'\\b').test(spoken));if(match)excludedColor=match[0];}};
- recognition.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){micEnabled=false;micButton.textContent='🎙️ TURN ON ALWAYS-ON MIC';}};
- recognition.onend=()=>{if(micEnabled){try{recognition.start()}catch(e){}}else micButton.textContent='🎙️ TURN ON ALWAYS-ON MIC';};
 }
 })();
 </script>
-</body></html>
+</body>
+</html>
